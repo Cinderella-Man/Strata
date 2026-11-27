@@ -1,0 +1,84 @@
+name: strata-split compile check (FNX_PF_NCCL branch)
+
+# A check on the contributor's fork, not part of the pull request: builds strata-split (engine/src/split) with Strata's own
+# packaging scripts for CUDA and HIP, from the patched tree (branch split-cuda-nccl) and, for comparison, from upstream
+# 4560d03, and runs the split engine's CPU policy tests. Backend compile checks (backends.yml) build the `strata` target
+# only, which does not include engine/src/split. Nothing runs on a GPU here.
+
+on:
+  push:
+    branches: [ci-split-nccl]
+
+permissions:
+  contents: read
+
+jobs:
+  cuda:
+    name: CUDA ${{ matrix.cuda }} ${{ matrix.tree }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    container: nvidia/cuda:${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tree: patched, cuda: '13.0', image: '13.0.2-devel-ubuntu24.04' }
+          - { tree: patched, cuda: '12.9', image: '12.9.1-devel-ubuntu24.04' }
+          - { tree: upstream-4560d03, cuda: '13.0', image: '13.0.2-devel-ubuntu24.04' }
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build binutils g++ python3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Tree
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ "${{ matrix.tree }}" != patched ]; then git checkout --quiet 4560d03; fi
+          git log -1 --format='%H %s'
+      - name: CPU policy tests
+        run: |
+          for t in rccl_policy_test nccl_policy_test; do
+            [ -f engine/src/split/tools/$t.cpp ] || { echo "$t: not in this tree"; continue; }
+            g++ -std=c++17 -Wall -Wextra -I engine/src/split/src engine/src/split/tools/$t.cpp -ldl -o /tmp/$t && /tmp/$t
+          done
+      - name: Build strata-split-2 (tools/packaging/build_split_cuda.sh, sm_86)
+        run: |
+          nvcc --version | tail -2
+          B=build CUDA=/usr/local/cuda ARCH=86 CARDS=2 JOBS="$(nproc)" bash tools/packaging/build_split_cuda.sh
+          exe=$(find build -name strata-split-2 -type f | head -1)
+          readelf -d "$exe" | grep -i needed
+          nm -D --undefined-only "$exe" | grep -i -E 'peer|nccl' || echo "no peer or nccl symbol"
+
+  hip:
+    name: HIP ROCm 7.2 ${{ matrix.tree }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    container: rocm/dev-ubuntu-24.04:7.2.4-complete
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [patched, upstream-4560d03]
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build binutils python3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Tree
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ "${{ matrix.tree }}" != patched ]; then git checkout --quiet 4560d03; fi
+          git log -1 --format='%H %s'
+      - name: Build strata-split-2 (tools/packaging/build_split_hip.sh, gfx1201;gfx1200;gfx11-generic)
+        run: |
+          /opt/rocm/llvm/bin/clang++ --version | head -1
+          B=build HP=/opt/rocm CARDS=2 JOBS="$(nproc)" bash tools/packaging/build_split_hip.sh
+          exe=$(find build -name 'strata-split-2*' -type f | head -1)
+          readelf -d "$exe" | grep -i needed
