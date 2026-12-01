@@ -716,7 +716,9 @@ public:
         int chunk_try = plan_prefill_chunk(plan_in, plan, model_.all_sf4_vram, model_.ls_active, led_loaded);
         for (;;) {
             runner_ = std::make_unique<strata::ink::InkCudaRunner>(model_);
-            runner_->use_cuda_graph = vf_graph_ok && !model_.ep2_active && !model_.ls_active;
+            runner_->use_cuda_graph = vf_graph_ok && (!model_.ep2_active || strata::ink::ink_ep2_graph_on()) && !model_.ls_active;
+            if (model_.ep2_active && runner_->use_cuda_graph)
+                std::fprintf(stderr, "[InkCUDA] STRATA_INK_EP2_GRAPH=1: the two-card expert-parallel steps are captured as CUDA graphs\n");
             if (const char* ng = std::getenv("STRATA_INK_NO_GRAPH"); ng && ng[0] == '1' && runner_->use_cuda_graph) {
                 // diagnostic: launch every kernel of a step eagerly, as the layer-split / EP2 paths always do
                 runner_->use_cuda_graph = false;

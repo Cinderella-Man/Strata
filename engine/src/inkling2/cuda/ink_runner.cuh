@@ -42,6 +42,15 @@
 
 namespace strata::ink {
 
+// STRATA_INK_EP2_GRAPH=1 (opt-in): the two-card expert-parallel path (cuda-ep2) captures its decode and verify steps as CUDA graphs, as one
+// card does; the second card's copies and kernels join the capture through the events that already order them.
+inline bool ink_ep2_graph_on() { static const bool on = [] { const char* e = std::getenv("STRATA_INK_EP2_GRAPH"); return e && e[0] == '1'; }(); return on; }
+// The cuda-ep2 copies over P2P: cudaMemcpyPeerAsync as before, or under STRATA_INK_EP2_GRAPH=1 the same bytes by cudaMemcpyAsync(cudaMemcpyDefault),
+// which a stream capture accepts (it refuses cudaMemcpyPeerAsync with error 900); this path has peer access and unified addressing.
+inline cudaError_t ep2_copy(void* dst, int dst_dev, const void* src, int src_dev, size_t bytes, cudaStream_t q) {
+    return ink_ep2_graph_on() ? cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, q) : cudaMemcpyPeerAsync(dst, dst_dev, src, src_dev, bytes, q);
+}
+
 // ---- Tree-32 Speculative Verification Descriptor (M <= 32 nodes rooted at anchor 0, topological order parent[i] < i) ----
 struct InkTreeSpec {
     int M = 0;
@@ -3456,7 +3465,7 @@ struct InkCudaRunner {
             }
             INK_CK(cudaSetDevice(m.primary_gpu));
         } else if (m.ep2_active && m.peer_gpu >= 0) {
-            use_cuda_graph = false;
+            if (!ink_ep2_graph_on()) use_cuda_graph = false;   // STRATA_INK_EP2_GRAPH=1: the two-card steps are captured too (a failed capture falls back to eager)
             INK_CK(cudaSetDevice(m.primary_gpu));
             INK_CK(cudaEventCreateWithFlags(&ev_moe_ready, cudaEventDisableTiming));
             d_peer_y_rx = dalloc<float>(MB * kInkHidden);
@@ -5513,14 +5522,14 @@ struct InkCudaRunner {
                 INK_CK(cudaEventRecord(ev_moe_ready, st));
                 INK_CK(cudaSetDevice(m.peer_gpu));
                 INK_CK(cudaStreamWaitEvent(peer_st, ev_moe_ready, 0));
-                INK_CK(cudaMemcpyPeerAsync(d_peer_x, m.peer_gpu, d_moe_in, m.primary_gpu, x_bytes, peer_st));
-                INK_CK(cudaMemcpyPeerAsync(peer_ws.topk_idx, m.peer_gpu, moe_ws.topk_idx, m.primary_gpu, idx_bytes, peer_st));
-                INK_CK(cudaMemcpyPeerAsync(peer_ws.topk_w, m.peer_gpu, moe_ws.topk_w, m.primary_gpu, w_bytes, peer_st));
+                INK_CK(ep2_copy(d_peer_x, m.peer_gpu, d_moe_in, m.primary_gpu, x_bytes, peer_st));
+                INK_CK(ep2_copy(peer_ws.topk_idx, m.peer_gpu, moe_ws.topk_idx, m.primary_gpu, idx_bytes, peer_st));
+                INK_CK(ep2_copy(peer_ws.topk_w, m.peer_gpu, moe_ws.topk_w, m.primary_gpu, w_bytes, peer_st));
                 launch_ink_moe_dispatch_only(peer_st, m.d_sec4_peer, m.d_experts_peer[ip], m.moe_info_peer[ip],
                                              d_peer_x, M, peer_ws, (mode == 2), false);
                 k_ink_moe_reduce8_tier0<<<dim3((kInkHidden + 255) / 256, M), 256, 0, peer_st>>>(
                     m.d_experts_peer[ip], peer_ws.topk_idx, peer_ws.y_pair, d_peer_y, M);
-                INK_CK(cudaMemcpyPeerAsync(d_peer_y_rx, m.primary_gpu, d_peer_y, m.peer_gpu, x_bytes, peer_st));
+                INK_CK(ep2_copy(d_peer_y_rx, m.primary_gpu, d_peer_y, m.peer_gpu, x_bytes, peer_st));
                 INK_CK(cudaEventRecord(ev_peer_done, peer_st));
                 INK_CK(cudaSetDevice(m.primary_gpu));
             } else {
