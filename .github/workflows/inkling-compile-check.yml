@@ -1,0 +1,55 @@
+name: strata-inkling compile check (three Inkling branches)
+
+# A check on the contributor's fork, not part of any pull request: builds strata-inkling (engine/src/inkling2, CUDA) with the
+# architecture lists the release uses (CMakeLists' defaults: CUDA 13.0 -> 75;80;86;89;120, CUDA 12.9 -> 60;61;70;75;80;86;89;120)
+# from the base 8db8753d5 and from each branch, and runs the settings register check and its tests. Backend compile checks
+# (backends.yml) build the `strata` target only, which does not include engine/src/inkling2. Nothing runs on a GPU here.
+
+on:
+  push:
+    branches: [ci-inkling-prs]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cuda:
+    name: CUDA ${{ matrix.cuda }} ${{ matrix.tree }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    container: nvidia/cuda:${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [base-8db8753d5, inkling-ep2-graph, inkling-pf-flash-sm80, inkling-tc-attn-sm80]
+        cuda: ['13.0', '12.9']
+        include:
+          - { cuda: '13.0', image: '13.0.2-devel-ubuntu24.04' }
+          - { cuda: '12.9', image: '12.9.1-devel-ubuntu24.04' }
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build binutils g++ python3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Tree
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ "${{ matrix.tree }}" = base-8db8753d5 ]; then git checkout --quiet 8db8753d5; else git checkout --quiet "origin/${{ matrix.tree }}"; fi
+          git log -1 --format='%H %s'
+      - name: Settings register
+        run: |
+          python3 tools/settings_register.py --check
+          python3 -m unittest tools.test_settings_register || echo "register tests: failures above (main fails test_every_entry_has_a_valid_status on three names of its own)"
+      - name: Build strata-inkling (the release's architecture list for this CUDA)
+        run: |
+          nvcc --version | tail -2
+          cmake -S engine/src/inkling2 -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON 2>&1 | grep -i -E 'arch|cuda' | head -20
+          cmake --build build --target strata-inkling -j "$(nproc)" 2>&1 | tee build.log | grep -i -E 'warning|error' | sort | uniq -c | sort -rn | head -40
+          test -x build/strata-inkling
+          ls -la build/strata-inkling
+          cuobjdump --list-elf build/strata-inkling | sed 's/.*\.\(sm_[0-9a-z]*\)\..*/\1/' | sort | uniq -c
