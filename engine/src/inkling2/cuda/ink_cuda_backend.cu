@@ -728,7 +728,12 @@ public:
                 runner_->use_cuda_graph = false;
                 strata::ink::g_ink_moe_hook_ctx = runner_.get();
                 strata::ink::g_ink_moe_hook = [](int tag, void* ctx) {
-                    static_cast<strata::ink::InkCudaRunner*>(ctx)->prof_mark_end(8 + tag);
+                    auto* r = static_cast<strata::ink::InkCudaRunner*>(ctx);
+                    // cuda-ep2 runs the second card's expert dispatch with that card current: its marks would go on the first card's stream
+                    // (an event made on one card recorded on the other's stream: CUDA error 400). Only the first card's MoE parts are timed.
+                    int dev = -1;
+                    if (cudaGetDevice(&dev) == cudaSuccess && dev != r->m.primary_gpu) return;
+                    r->prof_mark_end(8 + tag);
                 };
                 std::fprintf(stderr, "[InkCUDA] STRATA_INK_PROF=1: eager launches, per-phase timing (runner phases every 50 batched steps, host phases every 32)\n");
             }
