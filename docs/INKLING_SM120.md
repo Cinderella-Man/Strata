@@ -35,6 +35,7 @@ same way and runs the BF16 / Q8_ROW GEMMs when it has none.
 | `STRATA_INK_SM120_ROW=<id>` | use the row `<id>` (`5090`, `5060ti-16`, ...) on a card without a measured row, at your own risk. |
 | `STRATA_INK_SM120_MOE_FORCE=<sf4>[,<mx8>]` | force a MoE kernel variant (`base bk128 direct tr128 tr128s tr128bk`) for A/B runs. |
 | `STRATA_INK_ELASTIC_1M=1` | the 3-tier elastic K/V cache (VRAM, host RAM, SSD) for 64K to 1M tokens. A separate feature: it is not part of the fast mode. |
+| `STRATA_INK_PF_FLASH=1` | the 5060 Ti row's fused FlashAttention-2 prompt attention (`k_ink_flash_pf_mma`: FP16 operands, FP32 sums) on any card from sm_80 (RTX 30 and 40 included), outside the fast mode: prompt chunks of 64 tokens or more whose keys are all on the card take it instead of the cuBLAS route (a K/V part in host RAM stays on the cuBLAS route, which reads it once per chunk). Other rounding than the default path. RTX 3090, SQ-20, FP16 K/V: prompts +9 / +19 / +27 % at 8K / 32K / 64K on one card, +35 / +47 % at 128K / 250K on two cards expert-parallel. |
 
 Old names still work as aliases (the new name wins if both are set): `STRATA_INK_RTX5090`, `STRATA_INK_RTX5090_EXACT`, `STRATA_INK_RTX5060TI`, `STRATA_INK_RTX5060TI_EXACT`,
 `STRATA_INK_5060TI_<PART>` and the numeric `STRATA_INK_5060TI_{PCIE_SHARE,CHUNK,BEAM,MAX_NODES,PLD_MAX_M,SPEC_COST,SPEC_PLAIN,C64_DRAFT_K,C64_TAIL_MODE,MACRO_BF16}`

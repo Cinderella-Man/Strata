@@ -19751,6 +19751,41 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_INK_PF_FLASH",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/inkling2/cuda/ink_runner.cuh",
+     "line": 47,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/INKLING_SM120.md:38"
+   ],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "inkling2/cuda",
+   "note": "strata-inkling CUDA, any card from sm_80: =1 runs the fused FlashAttention-2 prompt attention (k_ink_flash_pf_mma, the RTX 5060 Ti row's kernel: FP16 operands, FP32 sums) for prompt chunks of 64 tokens or more whose keys are all on the card, instead of the cuBLAS route. Other rounding than the default. Unset: as before.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_INK_PF_TILE",
    "backends": [
     "cuda-hip"

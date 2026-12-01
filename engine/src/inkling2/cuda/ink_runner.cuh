@@ -42,6 +42,10 @@
 
 namespace strata::ink {
 
+// STRATA_INK_PF_FLASH=1 (opt-in): the fused FlashAttention-2 prompt attention (k_ink_flash_pf_mma: FP16 operands, FP32 sums) on every card from
+// sm_80, not only in the RTX 5060 Ti family's configuration; prompt chunks of 64 tokens or more take it instead of the cuBLAS route.
+inline bool ink_pf_flash_on() { static const bool on = [] { const char* e = std::getenv("STRATA_INK_PF_FLASH"); return e && e[0] == '1'; }(); return on; }
+
 // ---- Tree-32 Speculative Verification Descriptor (M <= 32 nodes rooted at anchor 0, topological order parent[i] < i) ----
 struct InkTreeSpec {
     int M = 0;
@@ -5196,8 +5200,12 @@ struct InkCudaRunner {
                     if (is_swa) rtx5090::k_ink_flash_gqa_pf_sm120<32, false><<<gpf, 128, 0, st>>>(d_q, d_r, d_rtx_rel_proj_T[ip], d_sinks, d_gate_attn, kv_desc[visit], slot0, p0_val, M, d_attn_out, am_ptr);
                     else        rtx5090::k_ink_flash_gqa_pf_sm120<64, false><<<gpf, 128, 0, st>>>(d_q, d_r, d_rtx_rel_proj_T[ip], d_sinks, d_gate_attn, kv_desc[visit], slot0, p0_val, M, d_attn_out, am_ptr);
                 }
-            } else if (mode == 0 && M >= 64 && cur_cc >= 80 && m.all_sf4_vram && ink_rtx5060ti_cfg(m.primary_gpu).prefill_lm && !t2_attn) {
-                // 5060 Ti family: fused hardware-FP8->FP16x2 register-Q Flash-Attention-2 (64x32 tile, no d_pf_s/d_pf_p DRAM traffic, no pack_kv)
+            } else if (mode == 0 && M >= 64 && cur_cc >= 80 && !t2_attn &&
+                       ((m.all_sf4_vram && ink_rtx5060ti_cfg(m.primary_gpu).prefill_lm) ||
+                        (ink_pf_flash_on() && (kv_desc[visit].host_cap == 0 || p0_val + M <= kv_desc[visit].dev_cap)))) {
+                // 5060 Ti family: fused hardware-FP8->FP16x2 register-Q Flash-Attention-2 (64x32 tile, no d_pf_s/d_pf_p DRAM traffic, no pack_kv);
+                // any sm_80+ card with STRATA_INK_PF_FLASH=1 (below sm_89 the FP8 K/V is converted in software), while every key of the chunk is on the
+                // card: each 64-row tile reads all keys again, so a host-mapped K/V tail would cross PCIe dozens of times per chunk (the route below packs it once)
                 k_ink_flash_pf_mma<<<dim3((M + 63) / 64, kInkHeads), 128, 0, st>>>(
                     d_q, kv_desc[visit], d_rel_table, d_sinks, d_gate_attn,
                     slot0, p0_val, M, is_swa, d_attn_out);
