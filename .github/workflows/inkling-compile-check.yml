@@ -1,7 +1,8 @@
 name: strata-inkling compile check (three Inkling branches)
 
 # A check on the contributor's fork, not part of any pull request: builds strata-inkling (engine/src/inkling2, CUDA) with the
-# architecture lists the release uses (CMakeLists' defaults: CUDA 13.0 -> 75;80;86;89;120, CUDA 12.9 -> 60;61;70;75;80;86;89;120)
+# architecture lists engine/src/inkling2/cuda/CMakeLists.txt names for these toolkits (CUDA 13.0 -> 75;80;86;89;120, CUDA 12.9 ->
+# 60;61;70;75;80;86;89;120), passed explicitly: without them CMake's own CMAKE_CUDA_ARCHITECTURES default (52 / 75) wins
 # from the base 8db8753d5 and from each branch, and runs the settings register check and its tests. Backend compile checks
 # (backends.yml) build the `strata` target only, which does not include engine/src/inkling2. Nothing runs on a GPU here.
 
@@ -25,8 +26,8 @@ jobs:
         tree: [base-8db8753d5, inkling-ep2-graph, inkling-pf-flash-sm80, inkling-tc-attn-sm80]
         cuda: ['13.0', '12.9']
         include:
-          - { cuda: '13.0', image: '13.0.2-devel-ubuntu24.04' }
-          - { cuda: '12.9', image: '12.9.1-devel-ubuntu24.04' }
+          - { cuda: '13.0', image: '13.0.2-devel-ubuntu24.04', archs: '75;80;86;89;120' }
+          - { cuda: '12.9', image: '12.9.1-devel-ubuntu24.04', archs: '60;61;70;75;80;86;89;120' }
     steps:
       - name: Tools
         run: |
@@ -45,10 +46,11 @@ jobs:
         run: |
           python3 tools/settings_register.py --check
           python3 -m unittest tools.test_settings_register || echo "register tests: failures above (main fails test_every_entry_has_a_valid_status on three names of its own)"
-      - name: Build strata-inkling (the release's architecture list for this CUDA)
+      - name: Build strata-inkling (${{ matrix.archs }})
         run: |
           nvcc --version | tail -2
-          cmake -S engine/src/inkling2 -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON 2>&1 | grep -i -E 'arch|cuda' | head -20
+          cmake -S engine/src/inkling2 -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON \
+            "-DSTRATA_INK_CUDA_ARCHS=${{ matrix.archs }}" "-DCMAKE_CUDA_ARCHITECTURES=${{ matrix.archs }}" 2>&1 | grep -i -E 'arch|cuda' | head -20
           cmake --build build --target strata-inkling -j "$(nproc)" 2>&1 | tee build.log | grep -i -E 'warning|error' | sort | uniq -c | sort -rn | head -40
           test -x build/strata-inkling
           ls -la build/strata-inkling
