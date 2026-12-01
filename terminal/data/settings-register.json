@@ -22940,6 +22940,41 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_INK_TC_ATTN",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/inkling2/cuda/ink_runner.cuh",
+     "line": 48,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/INKLING_SM120.md:35"
+   ],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "inkling2/cuda",
+   "note": "strata-inkling CUDA, any card from sm_80: =1 runs the tensor-core split-K decode attention of the global visits (tcattn, the RTX 50 rows' TC_ATTN part) for verify windows and one-slot steps outside the cc 12.0 fast mode; a batched step of several slots keeps the old kernel. Other rounding than the default. Unset: as before.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_INK_TC_ATTN_DEPTH",
    "backends": [
     "cuda-hip"

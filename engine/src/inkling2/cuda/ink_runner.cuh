@@ -42,6 +42,11 @@
 
 namespace strata::ink {
 
+// STRATA_INK_TC_ATTN=1 (opt-in): the tensor-core split-K decode attention of the global visits (tcattn::launch, the RTX 50 rows' TC_ATTN part) on
+// every card from sm_80, not only in the cc 12.0 fast mode, for verify windows and one-slot steps; tcattn::launch itself keeps the old kernels below
+// sm_80 and for K8V8 / K8V4 K/V.
+inline bool ink_tc_attn_on() { static const bool on = [] { const char* e = std::getenv("STRATA_INK_TC_ATTN"); return e && e[0] == '1'; }(); return on; }
+
 // ---- Tree-32 Speculative Verification Descriptor (M <= 32 nodes rooted at anchor 0, topological order parent[i] < i) ----
 struct InkTreeSpec {
     int M = 0;
@@ -5133,9 +5138,13 @@ struct InkCudaRunner {
                 // warp walk and the merge are the same; only the count differed: 8 for M > 1 against 16 / 32 for M == 1)
                 int n_sp = (M == 1 || mode == 2) ? (is_swa ? 16 : kInkAttnMaxSplits) : kInkAttnSplits;
                 dim3 gsp(kInkKVHeads, n_sp, M);
-                // fast only (STRATA_INK_SM120_TC_ATTN): tensor-core split-K for the global visits; falls back to the old kernels for K8V8 / K8V4 KV, SWA visits and prefill chunks
+                // fast only (STRATA_INK_SM120_TC_ATTN): tensor-core split-K for the global visits; falls back to the old kernels for K8V8 / K8V4 KV, SWA visits and
+                // prefill chunks. STRATA_INK_TC_ATTN=1 on any sm_80+ card: the same for verify windows and one-slot steps; a batched step of several slots
+                // (mode 1) keeps the old kernel there (ink_attn_tc_test on an RTX 3090: 0.55-0.91x for such rows with FP8 K/V, 0.63-1.12x up to 32K with FP16)
                 bool tc_done = false;
-                if (!is_swa && !dpol_short_kv && sm120_cfg(m.primary_gpu).tc_attn && (mode == 2 || (mode == 0 && M <= 16) || mode == 1)) {
+                if (!is_swa && !dpol_short_kv &&
+                    ((sm120_cfg(m.primary_gpu).tc_attn && (mode == 2 || (mode == 0 && M <= 16) || mode == 1)) ||
+                     (ink_tc_attn_on() && (mode == 2 || (mode == 0 && M <= 16))))) {
                     const bool deep = (mode == 2 && d_tree_anc32 != nullptr);
                     tc_done = tcattn::launch(st, d_q, d_rel_table, d_sinks, kv_desc[visit], (mode == 1) ? d_slots : nullptr, slot0, d_pos,
                                              (mode == 2) ? d_k : nullptr, (mode == 2) ? d_v : nullptr,
